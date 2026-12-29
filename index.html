@@ -250,7 +250,6 @@
     </div>
 
     <script>
-        // Logiikka pysyy samana (v3.6.1 pohjalta), jotta kaikki toiminnot säilyvät
         let peer = null, connections = [], isHost = false, myName = "", timerInterval = null;
         let gameState = { players: [], activeIndex: null, isStarted: false, isPaused: false, totalTime: 0, bonus: 0, globalSeconds: 0 }; // Lisätty globalSeconds
         let audioCtx = null;
@@ -258,13 +257,27 @@
 
         const noSleep = new NoSleep();
 
+        function escapeHTML(value) {
+            const span = document.createElement('span');
+            span.textContent = String(value);
+            return span.innerHTML;
+        }
+
+        function formatTime(seconds) {
+            const safeSeconds = Math.max(0, Math.floor(seconds));
+            const hours = Math.floor(safeSeconds / 3600);
+            const minutes = Math.floor((safeSeconds % 3600) / 60);
+            const remainder = safeSeconds % 60;
+
+            if (hours > 0) {
+                return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}`;
+            }
+            return `${minutes}:${remainder.toString().padStart(2, '0')}`;
+        }
+
         function initAllResources() {
-        // Aktivoi ääni, jos se ei ole jo aktiivinen
-        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    
-        // Aktivoi NoSleep (vaatii käyttäjän klikkauksen)
-        noSleep.enable();
-        console.log("Näytön päälläpito aktivoitu.");
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            noSleep.enable();
         }
 
         function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
@@ -330,7 +343,6 @@
                             } else {
                                 // Vanha pelaaja palaa (esim. F5 jälkeen) - ei lisätä uutta, 
                                 // päivitetään vain näkymä ja kerrotaan että hän on taas mukana.
-                                console.log(data.name + " liittyi takaisin.");
                             }
                             
                             c.send({ type: 'STATE', state: gameState }); 
@@ -384,7 +396,6 @@
                     // Pieni viive varmistaa, että audioCtx on varmasti hereillä
                     setTimeout(() => {
                         playBeep(880, 0.2);
-                        console.log("Oma vuoro - piippaus suoritettu");
                     }, 50);
                 }
                 
@@ -482,7 +493,6 @@
                 setTimeout(() => playBeep(330, 0.2), 200);
                 setTimeout(() => playBeep(220, 0.4), 400);
                 
-                console.log("Pelaajalta loppui aika:", p.name);
                 
                 broadcastState();
                 updateUI();
@@ -518,7 +528,7 @@
                 const percent = totalUsedByAll > 0 ? Math.round((p.usedTotal / totalUsedByAll) * 100) : 0;
                 
                 tableHTML += `<tr style="border-bottom:1px solid #334155;">
-                    <td style="padding:8px;">${p.name}</td>
+                    <td style="padding:8px;">${escapeHTML(p.name)}</td>
                     <td style="padding:8px;">${Math.floor(p.usedTotal/60)}m ${p.usedTotal%60}s</td>
                     <td style="padding:8px; text-align:center; color:var(--accent); font-weight:bold;">${percent}%</td>
                     <td style="padding:8px; text-align:right;">${avg}s</td>
@@ -553,18 +563,13 @@ content.innerHTML = tableHTML + `</table>` + durationText + paypalSection;
                 card.onclick = () => handleTurnEnd(i);
                 card.innerHTML = `
                     ${isHost ? `<button class="penalty-btn" onclick="event.stopPropagation(); givePenalty(${i})">!</button>` : ''}
-                    <div style="font-size:0.8rem; font-weight:bold;">${p.name}</div>
-                    <div class="timer">${Math.floor(p.time/60)}:${(p.time%60).toString().padStart(2,'0')}</div>
+                    <div style="font-size:0.8rem;font-weight:bold;">${escapeHTML(p.name)}</div>
+                    <div class="timer">${formatTime(p.time)}</div>
                     ${isHost && !gameState.isStarted ? `<div style="display:flex; justify-content:center; gap:5px;"><button onclick="event.stopPropagation(); movePlayer(${i}, -1)" style="padding:2px 8px; font-size:10px; background:#334155; color:white;">▲</button><button onclick="event.stopPropagation(); movePlayer(${i}, 1)" style="padding:2px 8px; font-size:10px; background:#334155; color:white;">▼</button></div>` : ''}
                 `;
                 g.appendChild(card);
             });
-            // Päivitä yhteinen pelikello (HH:MM:SS)
-            const gH = Math.floor(gameState.globalSeconds / 3600);
-            const gM = Math.floor((gameState.globalSeconds % 3600) / 60);
-            const gS = gameState.globalSeconds % 60;
-            document.getElementById('totalGameClock').innerText = 
-            `${gH.toString().padStart(2, '0')}:${gM.toString().padStart(2, '0')}:${gS.toString().padStart(2, '0')}`;
+            document.getElementById('totalGameClock').innerText = formatTime(gameState.globalSeconds);
         }
 
         function broadcastState() { 
@@ -586,9 +591,34 @@ content.innerHTML = tableHTML + `</table>` + durationText + paypalSection;
         
         function movePlayer(idx, dir) { if (!isHost || gameState.isStarted) return; let n = idx + dir; if (n >= 0 && n < gameState.players.length) { [gameState.players[idx], gameState.players[n]] = [gameState.players[n], gameState.players[idx]]; broadcastState(); } }
         
-        function sendChat() { const i = document.getElementById('chatInput'); if (!i.value.trim()) return; const d = { type: 'CHAT', sender: myName, text: i.value }; addChatMessage(myName, i.value); if (isHost) connections.forEach(c => c.send(d)); else if (peer.connections[Object.keys(peer.connections)[0]]) peer.connections[Object.keys(peer.connections)[0]][0].send(d); i.value = ""; }
+        function sendChat() {
+            const input = document.getElementById('chatInput');
+            const text = input.value.trim();
+            if (!text) return;
+
+            const data = { type: 'CHAT', sender: myName, text };
+            addChatMessage(myName, text);
+
+            if (isHost) {
+                connections.forEach(connection => {
+                    if (connection.open) connection.send(data);
+                });
+            } else {
+                const hostConnection = Object.values(peer.connections)
+                    .flat()
+                    .find(connection => connection.open);
+                if (hostConnection) hostConnection.send(data);
+            }
+            input.value = '';
+        }
         
-        function addChatMessage(s, t) { const b = document.getElementById('chatBox'); const m = document.createElement('div'); m.innerHTML = `<span style="color:var(--accent)">${s}:</span> ${t}`; b.appendChild(m); b.scrollTop = b.scrollHeight; }
+        function addChatMessage(s, t) {
+            const box = document.getElementById('chatBox');
+            const message = document.createElement('div');
+            message.innerHTML = `<span style="color:var(--accent)">${escapeHTML(s)}:</span> ${escapeHTML(t)}`;
+            box.appendChild(message);
+            box.scrollTop = box.scrollHeight;
+        }
         
         function showStarterSelection() { const list = document.getElementById('starterList'); list.innerHTML = '<h3>Kuka aloittaa?</h3>'; gameState.players.forEach((p, i) => { const b = document.createElement('button'); b.className = 'btn-primary'; b.innerText = p.name; b.onclick = () => { document.getElementById('starterModal').classList.add('hidden'); startTimer(i); document.getElementById('startBtn').classList.add('hidden');document.getElementById('cancelRoomBtn').classList.add('hidden'); }; list.appendChild(b); }); document.getElementById('starterModal').classList.remove('hidden'); }
         
@@ -622,8 +652,8 @@ content.innerHTML = tableHTML + `</table>` + durationText + paypalSection;
         setTimeout(() => {
             tooltip.style.display = 'none';
         }, 2000);
-    }).catch(err => {
-        console.error('Kopiointi epäonnistui: ', err);
+    }).catch(() => {
+        alert("Koodin kopiointi epäonnistui.");
     });
 }
 
@@ -645,8 +675,10 @@ async function shareGame() {
             navigator.clipboard.writeText(joinLink);
             alert("Suora liittymislinkki kopioitu leikepöydälle!");
         }
-    } catch (err) {
-        console.log('Jako epäonnistui', err);
+    } catch (error) {
+        if (error.name !== 'AbortError') {
+            alert("Jaaminen epäonnistui.");
+        }
     }
 }
 
@@ -699,9 +731,10 @@ function checkRecovery() {
                 
                 const zone = document.getElementById('recoveryZone');
                 if (zone) zone.style.display = 'block';
-                console.log("Palautusvalmius aktivoitu.");
             }
-        } catch(e) { console.error("Virhe muistin luvussa", e); }
+        } catch (error) {
+            localStorage.removeItem('aikapankki_recovery_data');
+        }
     }
 }
 
